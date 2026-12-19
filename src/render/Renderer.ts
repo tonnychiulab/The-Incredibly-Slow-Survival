@@ -14,9 +14,15 @@ export class Renderer {
   private canopyGroups = new Map<string, THREE.Group>();
   private vineSwitchGroups: Array<{ def: VineSwitchDef; group: THREE.Group }> = [];
   private checkpointFlags: THREE.Group[] = [];
+  private landingPreviewGroup: THREE.Group;
+  private landingPreviewRing: THREE.Mesh;
+  private landingPreviewMarker: THREE.Mesh;
+  private landingPreviewArc: THREE.Line;
   private sonarFX: SonarPostFX;
   private viewHeight = 9.5;
   private camFocusX = 2;
+  private camMinX = -1.5;
+  private camMaxX = 22;
 
   constructor(container: HTMLElement, levelData: LevelData) {
     this.scene = new THREE.Scene();
@@ -113,9 +119,65 @@ export class Renderer {
     this.hitboxWire = new THREE.LineSegments(wireGeo, wireMat);
     this.scene.add(this.hitboxWire);
 
+    // 地面目標落點預覽光圈與弧線（降低玩家蓄力預判挫折感）
+    this.landingPreviewGroup = new THREE.Group();
+    this.landingPreviewGroup.visible = false;
+
+    const ringGeo = new THREE.RingGeometry(0.32, 0.46, 24);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+    });
+    this.landingPreviewRing = new THREE.Mesh(ringGeo, ringMat);
+    this.landingPreviewRing.position.set(0, 0.04, 0);
+
+    const markerGeo = new THREE.BoxGeometry(0.28, 0.28, 0.28);
+    const markerMat = new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.55,
+      wireframe: true,
+    });
+    this.landingPreviewMarker = new THREE.Mesh(markerGeo, markerMat);
+    this.landingPreviewMarker.position.set(0, 0.5, 0);
+
+    const arcGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0.5, 0),
+      new THREE.Vector3(0.5, 1.2, 0),
+      new THREE.Vector3(1, 0.5, 0),
+    ]);
+    const arcMat = new THREE.LineBasicMaterial({ color: 0x34d399 });
+    this.landingPreviewArc = new THREE.Line(arcGeo, arcMat);
+
+    this.landingPreviewGroup.add(this.landingPreviewRing, this.landingPreviewMarker);
+    this.scene.add(this.landingPreviewGroup, this.landingPreviewArc);
+    this.landingPreviewArc.visible = false;
+
+    // 依關卡寬度計算相機水平邊界
+    let minPlatformX = levelData.start.x;
+    let maxPlatformX = levelData.goalX;
+    for (const p of levelData.platforms) {
+      if (p.startX < minPlatformX) minPlatformX = p.startX;
+      if (p.endX > maxPlatformX) maxPlatformX = p.endX;
+    }
+    this.camMinX = minPlatformX + 2.5;
+    this.camMaxX = Math.max(this.camMinX, maxPlatformX - 3);
+    this.camFocusX = Math.max(this.camMinX, Math.min(this.camMaxX, levelData.start.x + 1.5));
+
     this.sonarFX = new SonarPostFX(this.scene);
 
     window.addEventListener('resize', this.handleResize);
+  }
+
+  public dispose(): void {
+    window.removeEventListener('resize', this.handleResize);
+    this.webgl.dispose();
+    if (this.webgl.domElement.parentElement) {
+      this.webgl.domElement.parentElement.removeChild(this.webgl.domElement);
+    }
   }
 
   private readonly handleResize = (): void => {
@@ -139,6 +201,33 @@ export class Renderer {
     // 碰撞盒視覺外框（隨蓄力步幅倍率放大）
     this.hitboxWire.position.set(sloth.x, sloth.y + sloth.hitbox.h / 2, 0);
     this.hitboxWire.scale.set(sloth.hitbox.w, sloth.hitbox.h, 1);
+
+    // 更新 3D 地面目標落點預覽光圈與弧線
+    if (state.landingPreview) {
+      const preview = state.landingPreview;
+      const previewColor =
+        preview.mode === 'danger' ? 0xef4444 : preview.mode === 'canopy' ? 0x10b981 : 0x38bdf8;
+      this.landingPreviewGroup.visible = true;
+      this.landingPreviewGroup.position.set(preview.targetX, 0, 0);
+      (this.landingPreviewRing.material as THREE.MeshBasicMaterial).color.setHex(previewColor);
+      (this.landingPreviewMarker.material as THREE.MeshBasicMaterial).color.setHex(previewColor);
+      const pulse = 1 + Math.sin(state.tick * 0.2) * 0.08;
+      this.landingPreviewRing.scale.set(pulse, 1, pulse);
+
+      const peakY = preview.mode === 'canopy' ? 2.15 : 1.05;
+      const midX = (sloth.x + preview.targetX) / 2;
+      const arcPts = [
+        new THREE.Vector3(sloth.x, sloth.y + 0.55, 0.12),
+        new THREE.Vector3(midX, peakY, 0.12),
+        new THREE.Vector3(preview.targetX, 0.35, 0.12),
+      ];
+      this.landingPreviewArc.geometry.setFromPoints(arcPts);
+      (this.landingPreviewArc.material as THREE.LineBasicMaterial).color.setHex(previewColor);
+      this.landingPreviewArc.visible = true;
+    } else {
+      this.landingPreviewGroup.visible = false;
+      this.landingPreviewArc.visible = false;
+    }
 
     // 更新古樹藤蔓開關與高空樹藤橫枝狀態
     const unlockedSet = new Set(state.unlockedCanopyIds);
@@ -188,9 +277,9 @@ export class Renderer {
       }
     }
 
-    // 相機平滑跟隨樹懶 X（支援往左走道 x = -4..0 與往右終點 x = 25）
+    // 相機平滑跟隨樹懶 X
     const lookAhead = sloth.facing === 'right' ? 1.5 : -1.5;
-    const targetCamX = Math.max(-1.5, Math.min(22, sloth.x + lookAhead));
+    const targetCamX = Math.max(this.camMinX, Math.min(this.camMaxX, sloth.x + lookAhead));
     this.camFocusX += (targetCamX - this.camFocusX) * 0.12;
     this.camera.position.set(this.camFocusX - 2.6, 4.3, 14);
     this.camera.lookAt(this.camFocusX, 1.8, 0);

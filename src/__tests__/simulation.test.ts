@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Input } from '../core/Input';
 import { Simulation } from '../core/StateMachine';
-import level01Data from '../levels/level01.json';
+import { LEVELS } from '../levels';
+import level01Data from '../levels/level03.json';
 import { VoxelFactory } from '../render/VoxelFactory';
 import type { LevelData, ReplayFrame } from '../types';
 
@@ -277,7 +278,7 @@ describe('SLO-MO Deterministic Simulation', () => {
     expect(runA.sloth.x).toBeGreaterThan(0);
   });
 
-  it('8. completes level01 from start (x=0) by backtracking left (x=-3) to unlock the canopy vine, then crossing 2 checkpoints (x=8, x=16) and climbing across the gap (x=19..20) to goal (x=25)', () => {
+  it('8. completes level03 (original backtrack stage) from start (x=0) by backtracking left (x=-3) to unlock the canopy vine, then crossing 2 checkpoints (x=8, x=16) and climbing across the gap (x=19..20) to goal (x=25)', () => {
     const sim = new Simulation(level01Data as unknown as LevelData);
 
     const stepDir = (dir: 'left' | 'right', holdTicks: number) => {
@@ -501,7 +502,7 @@ describe('SLO-MO Deterministic Simulation', () => {
     input.detach(fakeWindow);
   });
 
-  it('12. enforces level01 structural integrity: left walkway (x=-4..0), backtrack vine switch (x=-3), horizontal ground saw with overhead branch, and chasm canopy bridge', () => {
+  it('12. enforces level03 structural integrity: left walkway (x=-4..0), backtrack vine switch (x=-3), horizontal ground saw with overhead branch, and chasm canopy bridge', () => {
     const lvl = level01Data as unknown as LevelData;
     expect(lvl.start.x).toBe(0);
     expect(lvl.platforms[0].startX).toBeLessThanOrEqual(-4);
@@ -526,5 +527,64 @@ describe('SLO-MO Deterministic Simulation', () => {
       expect(saw.endY).toBe(0);
       expect(saw.endX).toBeGreaterThan(saw.startX);
     }
+  });
+
+  it('13. provides 3 progressive levels (warmup -> canopy climb -> full backtrack puzzle)', () => {
+    expect(LEVELS.map((l) => l.id)).toEqual(['level01', 'level02', 'level03']);
+
+    // Level 01 warmup: no saws, no vine switches, single solid platform
+    const l1 = LEVELS[0].data;
+    expect(l1.hazards.every((h) => h.type === 'rock')).toBe(true);
+    expect(l1.platforms.length).toBe(1);
+    expect(l1.vineSwitches ?? []).toEqual([]);
+
+    // Level 02 intermediate: direct canopy branch over saw without backtrack switch
+    const l2 = LEVELS[1].data;
+    expect(l2.hazards.some((h) => h.type === 'saw')).toBe(true);
+    expect((l2.canopyBranches ?? []).length).toBeGreaterThanOrEqual(1);
+    expect(l2.vineSwitches ?? []).toEqual([]);
+
+    // Level 03 full puzzle: backtrack switch + chasm + saw + canopy
+    const l3 = LEVELS[2].data;
+    expect((l3.vineSwitches ?? []).length).toBe(1);
+    expect(l3.platforms.length).toBe(2);
+  });
+
+  it('14. computes accurate landingPreview for safe, canopy climb, and danger chasm steps during windup', () => {
+    const gapLevel: LevelData = {
+      ...(level01Data as unknown as LevelData),
+      start: { x: 18, y: 0 },
+      hazards: [],
+    };
+    const simLocked = new Simulation(gapLevel);
+
+    // Before 48 ticks -> cancel zone -> null preview
+    simLocked.stepTick([{ type: 'keyDown', dir: 'right' }]);
+    for (let i = 0; i < 30; i++) simLocked.stepTick([]);
+    expect(simLocked.getState().landingPreview).toBeNull();
+
+    // Small step (48 ticks) -> lands in chasm x=19 -> danger
+    for (let i = 0; i < 17; i++) simLocked.stepTick([]);
+    expect(simLocked.getState().landingPreview?.mode).toBe('danger');
+    expect(simLocked.getState().landingPreview?.targetX).toBe(19);
+
+    // Large step (132 ticks) while canopy-1 locked -> danger
+    for (let i = 0; i < 84; i++) simLocked.stepTick([]);
+    expect(simLocked.getState().landingPreview?.mode).toBe('danger');
+    expect(simLocked.getState().landingPreview?.targetX).toBe(21);
+
+    // With canopy-1 unlocked (no vineSwitches locking it) -> canopy climb preview!
+    const unlockedSim = new Simulation({ ...gapLevel, vineSwitches: [] });
+    unlockedSim.stepTick([{ type: 'keyDown', dir: 'right' }]);
+    for (let i = 0; i < 131; i++) unlockedSim.stepTick([]);
+    expect(unlockedSim.getState().landingPreview?.mode).toBe('canopy');
+    expect(unlockedSim.getState().landingPreview?.targetX).toBe(21);
+
+    // Safe landing on Level 01 warmup
+    const l1Sim = new Simulation({ ...LEVELS[0].data, hazards: [] });
+    l1Sim.stepTick([{ type: 'keyDown', dir: 'right' }]);
+    for (let i = 0; i < 47; i++) l1Sim.stepTick([]);
+    expect(l1Sim.getState().landingPreview?.mode).toBe('safe');
+    expect(l1Sim.getState().landingPreview?.targetX).toBe(1);
   });
 });

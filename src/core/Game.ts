@@ -1,8 +1,7 @@
 import { AudioManager } from '../audio/AudioManager';
 import { CONFIG } from '../config';
-import level01Data from '../levels/level01.json';
+import { LEVELS } from '../levels';
 import { Renderer } from '../render/Renderer';
-import type { LevelData } from '../types';
 import { HUD } from '../ui/HUD';
 import { Loading } from '../ui/Loading';
 import { Clock } from './Clock';
@@ -10,7 +9,8 @@ import { Input } from './Input';
 import { Simulation } from './StateMachine';
 
 export class Game {
-  private readonly levelData = level01Data as unknown as LevelData;
+  private container: HTMLElement;
+  private currentLevelIndex = 0;
   private sim: Simulation;
   private frameClock = new Clock();
   private input = new Input();
@@ -22,11 +22,21 @@ export class Game {
   private prevSteps = 0;
 
   constructor(container: HTMLElement) {
+    this.container = container;
     this.loading.begin(container);
 
-    this.sim = new Simulation(this.levelData);
-    this.renderer = new Renderer(container, this.levelData);
-    this.hud = new HUD(container, () => this.restart());
+    const initialLevel = LEVELS[this.currentLevelIndex].data;
+    this.sim = new Simulation(initialLevel);
+    this.renderer = new Renderer(container, initialLevel);
+    this.hud = new HUD(container, LEVELS, {
+      onRestart: () => this.restart(),
+      onSelectLevel: (idx) => this.loadLevel(idx),
+      onNextLevel: () => {
+        const nextIdx = (this.currentLevelIndex + 1) % LEVELS.length;
+        this.loadLevel(nextIdx);
+      },
+    });
+    this.hud.setLevelIndex(this.currentLevelIndex);
 
     this.input.attach(
       window,
@@ -45,8 +55,22 @@ export class Game {
     requestAnimationFrame(this.loop);
   }
 
+  public loadLevel(index: number): void {
+    if (index < 0 || index >= LEVELS.length) {
+      return;
+    }
+    this.currentLevelIndex = index;
+    const levelData = LEVELS[index].data;
+    this.renderer.dispose();
+    this.renderer = new Renderer(this.container, levelData);
+    this.sim = new Simulation(levelData);
+    this.prevSteps = 0;
+    this.hud.setLevelIndex(index);
+  }
+
   public restart(): void {
-    this.sim = new Simulation(this.levelData);
+    const levelData = LEVELS[this.currentLevelIndex].data;
+    this.sim = new Simulation(levelData);
     this.prevSteps = 0;
   }
 

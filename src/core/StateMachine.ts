@@ -2,7 +2,14 @@ import { CONFIG } from '../config';
 import { Sloth } from '../player/Sloth';
 import { Scoring } from '../systems/Scoring';
 import { SonarSystem } from '../systems/SonarSystem';
-import type { DeathCause, InputEvent, LevelData, ReplayFrame, SimulationState } from '../types';
+import type {
+  DeathCause,
+  InputEvent,
+  LandingPreview,
+  LevelData,
+  ReplayFrame,
+  SimulationState,
+} from '../types';
 import { Level } from '../world/Level';
 import { LevelLoader } from '../world/LevelLoader';
 import { Physics } from '../world/Physics';
@@ -169,6 +176,58 @@ export class Simulation {
     }
   }
 
+  private computeLandingPreview(): LandingPreview | null {
+    const sloth = this.sloth.getState();
+    if (sloth.phase !== 'windup') {
+      return null;
+    }
+    const tier = Sloth.evaluateHoldTier(sloth.holdTicks);
+    if (tier === 'cancel') {
+      return null;
+    }
+    const distance = CONFIG.stepDistances[tier];
+    const dirSign = sloth.facing === 'right' ? 1 : -1;
+    const targetX = sloth.x + dirSign * distance;
+    const landedOnSolid = Physics.isSolidTile(this.level.platforms, targetX);
+    const hasCanopy = this.level.hasUnlockedCanopyForSpan(
+      sloth.x,
+      targetX,
+      this.unlockedCanopyIds
+    );
+    const crossesGap = this.level.spanCrossesGap(sloth.x, targetX);
+
+    if (!landedOnSolid) {
+      return {
+        targetX,
+        distance,
+        mode: 'danger',
+        reason: '落點踩空！會墜落',
+      };
+    }
+    if (crossesGap && !hasCanopy) {
+      return {
+        targetX,
+        distance,
+        mode: 'danger',
+        reason: '深坑樹藤未展開！會墜落',
+      };
+    }
+    if (distance >= 3 && hasCanopy) {
+      return {
+        targetX,
+        distance,
+        mode: 'canopy',
+        reason: '可倒掛攀爬頭頂樹藤！',
+      };
+    }
+    return {
+      targetX,
+      distance,
+      mode: 'safe',
+      reason: '安全著陸',
+    };
+  }
+
   public getState(): SimulationState {
     const isFrozen = this.sonar.isFrozen();
     return {
@@ -191,6 +250,7 @@ export class Simulation {
         aabb: h.getAABB(this.clock.worldTick),
       })),
       predictedPaths: this.sonar.computePredictedPaths(this.level.hazards, this.clock.worldTick),
+      landingPreview: this.computeLandingPreview(),
     };
   }
 }

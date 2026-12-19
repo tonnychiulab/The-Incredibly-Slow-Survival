@@ -125,6 +125,13 @@ export interface HazardSnapshot {
   aabb: AABB;
 }
 
+export interface LandingPreview {
+  targetX: number;
+  distance: number;
+  mode: 'safe' | 'canopy' | 'danger';
+  reason: string;
+}
+
 export interface SimulationState {
   tick: number;
   worldTick: number;
@@ -141,6 +148,7 @@ export interface SimulationState {
   isVictory: boolean;
   hazards: HazardSnapshot[];
   predictedPaths: Record<string, Vec2[]>;
+  landingPreview: LandingPreview | null;
 }
 
 export interface RunResult {

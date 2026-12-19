@@ -1,0 +1,42 @@
+{
+  "id": "level02",
+  "start": { "x": 0, "y": 0 },
+  "goalX": 16,
+  "platforms": [
+    { "startX": 0, "endX": 16, "y": 0 }
+  ],
+  "vineSwitches": [],
+  "canopyBranches": [
+    { "id": "canopy-saw", "startX": 8, "endX": 11, "y": 2.1 }
+  ],
+  "checkpoints": [
+    { "id": "cp1", "x": 7, "y": 0 },
+    { "id": "cp2", "x": 12, "y": 0 }
+  ],
+  "hazards": [
+    {
+      "id": "rock-1",
+      "type": "rock",
+      "x": 4,
+      "topY": 6,
+      "bottomY": 0,
+      "width": 0.8,
+      "height": 0.8,
+      "periodTicks": 180,
+      "phaseTicks": 0,
+      "fallTicks": 60
+    },
+    {
+      "id": "saw-1",
+      "type": "saw",
+      "startX": 9.2,
+      "startY": 0,
+      "endX": 9.8,
+      "endY": 0,
+      "width": 0.8,
+      "height": 0.8,
+      "periodTicks": 120,
+      "phaseTicks": 0
+    }
+  ]
+}
